@@ -172,7 +172,11 @@ def one_day(day):
 
 
 def needs_redo(day_data):
-    return not day_data or day_data.get("_v") != VERSION
+    if not day_data or day_data.get("_v") != VERSION:
+        return True
+    flights = {k: v for k, v in day_data.items() if not k.startswith("_")}
+    # journée sans aucun vol ADSB (stub créé par FR24/OpenSky seul) : à refaire
+    return not flights or all(v.get("src") for v in flights.values())
 
 
 def main(start, end):
@@ -196,9 +200,24 @@ def main(start, end):
                 print("  journée sautée, sera reprise au prochain lancement")
                 day += timedelta(days=1)
                 continue
-            data[key] = res if res is not None else {}
-            n = (len(res) - 1) if res else 0
-            print(f"  {'archive absente' if res is None else str(n) + ' vols'}")
+            if res is None:
+                if data.get(key) and any(not k.startswith("_")
+                                         for k in data[key]):
+                    print("  archive absente — données existantes conservées")
+                    day += timedelta(days=1)
+                    continue
+                data[key] = {}
+                print("  archive absente")
+            else:
+                old = data.get(key) or {}
+                for cs, v in old.items():   # garde les repêchés FR24/OpenSky
+                    if not cs.startswith("_") and v.get("src") and cs not in res:
+                        res[cs] = v
+                if old.get("_fr24"):
+                    res["_fr24"] = old["_fr24"]
+                data[key] = res
+                n = len([k for k in res if not k.startswith("_")])
+                print(f"  {n} vols")
             json.dump(data, open(OUT, "w"), sort_keys=True)
         day += timedelta(days=1)
     print(f"Terminé -> {OUT} ({OUT.stat().st_size/1e6:.1f} Mo)")
